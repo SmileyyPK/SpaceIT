@@ -14,6 +14,7 @@ from ..engine.categories import COLORS
 from ..engine.drives import Drive
 from ..engine.scanner import Node, Scan
 from ..i18n import t
+from . import actions
 from .base import GlassPanel, Meter, button, clear, label
 from .icons import IconLabel
 from .tree_view import FolderTree, TreeModel
@@ -242,6 +243,7 @@ class TypesPanel(GlassPanel):
 class ResultView(QWidget):
     menu_requested = Signal(object, object)     # [Node], global position
     trash_requested = Signal(object)            # [Node]
+    forever_requested = Signal(object)          # [Node]
     open_requested = Signal(object)             # Node (a file)
     rescan = Signal()
     new_scan = Signal()
@@ -350,12 +352,12 @@ class ResultView(QWidget):
             self.zoom(self.map.root.parent)
 
     def remove(self, nodes: list[Node]) -> None:
-        """Takes the nodes out after they went to the Bin."""
+        """Takes the nodes out after they went to the Bin or were deleted."""
         for node in nodes:
             if self.map.root is not None and node in self.map.root.chain():
                 self.zoom(node.parent)
-            self.scan.stats.remove(node)
             self.model.remove(node)
+        self.scan.stats.remove(*nodes)
         self.map.select(None)
         self.map.rebuild()
         self.refresh()
@@ -407,8 +409,9 @@ class ResultView(QWidget):
             self.open_requested.emit(node)
 
     def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key_Delete and self.tree.nodes():
-            self.trash_requested.emit(self.tree.nodes())
+        wanted = actions.delete_key(event)
+        if wanted and self.tree.nodes():
+            (self.trash_requested if wanted == "trash" else self.forever_requested).emit(self.tree.nodes())
         elif event.key() == Qt.Key_Backspace:
             self.zoom_out()
         else:

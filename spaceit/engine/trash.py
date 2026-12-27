@@ -1,4 +1,4 @@
-"""Moving files to the Bin, and the list of places SpaceIT never touches.
+"""Moving files to the Bin, deleting them for good, and the list of places SpaceIT never touches.
 
 Windows: SHFileOperation with a "nuke warning". When something can't go to the Recycle Bin (it is bigger than the
 Bin allows, or the disk has none), Windows asks before deleting it for good instead of doing it silently.
@@ -8,7 +8,9 @@ macOS: send2trash.
 from __future__ import annotations
 
 import os
+import stat
 import sys
+from functools import lru_cache
 from typing import Optional
 
 IS_WIN = sys.platform.startswith("win")
@@ -34,6 +36,27 @@ def _inside(path: str, folder: str) -> bool:
 PERSONAL = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "Movies")  # not what is inside
 
 
+@lru_cache(maxsize=1)
+def _moved_personal() -> tuple[str, ...]:
+    """Windows: where Desktop, Documents and so on really are (OneDrive or the user may have moved them)."""
+    if not IS_WIN:
+        return ()
+    import winreg
+    names = ("Desktop", "Personal", "My Pictures", "My Music", "My Video", "{374DE290-123F-4565-9164-39C4925E467B}")
+    result = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            for name in names:
+                try:
+                    result.append(os.path.expandvars(winreg.QueryValueEx(key, name)[0]))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return tuple(path for path in result if os.path.isabs(path))
+
+
 def _places() -> tuple[list[str], list[str]]:
     """(folders protected with everything inside, folders protected only themselves)."""
     home = os.path.expanduser("~")
@@ -51,6 +74,7 @@ def _places() -> tuple[list[str], list[str]]:
         only = ["/Applications", "/Library", "/Users", "/private", "/var", "/private/var", "/opt", home,
                 os.path.join(home, "Library"), os.path.join(home, "Library", "Application Support")]
     only += [os.path.join(home, name) for name in PERSONAL]
+    only += _moved_personal()
     return [_norm(p) for p in whole], [_norm(p) for p in only]
 
 
@@ -90,6 +114,53 @@ def move_to_trash(path: str) -> None:
             raise TrashError("failed", str(error)) from error
     if os.path.lexists(path):
         raise TrashError("failed")
+
+
+def delete_forever(path: str) -> None:
+    """Deletes one file or folder for good, past the Bin.
+
+    Links and junctions inside are removed themselves, never what they point to. What can't be deleted is left and
+    reported with TrashError at the end; the rest of the folder is gone by then.
+    """
+    from .scanner import long_path
+    path = os.path.abspath(path)
+    if is_protected(path):
+        raise TrashError("protected")
+    full = long_path(path)
+    if not os.path.lexists(full):
+        raise TrashError("missing")
+    errors: list[OSError] = []
+    _delete(full, errors)
+    if os.path.lexists(full):
+        used = any(isinstance(e, PermissionError) or getattr(e, "winerror", 0) in (32, 33) for e in errors)
+        raise TrashError("in_use" if used else "failed", str(errors[0]) if errors else "")
+
+
+def _delete(path: str, errors: list[OSError]) -> None:
+    try:
+        link = os.path.islink(path) or (IS_WIN and os.path.isjunction(path))
+        folder = not link and stat.S_ISDIR(os.lstat(path).st_mode)
+        if folder:
+            with os.scandir(path) as entries:
+                inside = [entry.path for entry in entries]
+            for item in inside:
+                _delete(item, errors)
+        _remove(path, folder, link)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        errors.append(error)
+
+
+def _remove(path: str, folder: bool, link: bool) -> None:
+    action = os.rmdir if folder else os.unlink
+    try:
+        action(path)
+    except PermissionError:
+        if not IS_WIN or link:
+            raise
+        os.chmod(path, stat.S_IWRITE)       # a read-only file, e.g. in .git
+        action(path)
 
 
 def _windows(path: str) -> None:

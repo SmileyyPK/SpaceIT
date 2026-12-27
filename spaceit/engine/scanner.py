@@ -17,6 +17,7 @@ import os
 import stat
 import sys
 import threading
+import time
 from typing import Iterator, Optional
 
 from .categories import BY_EXTENSION, extension
@@ -26,13 +27,16 @@ THREADS = 6
 TOP_FILES = 300                     # largest files kept per category
 CLOUD_ONLY = 0x1000 | 0x400000      # FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 PACKED = 0x200 | 0x800              # FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED
+DAY = 86400
+BULK_FILES, BULK_SHARE = 10, 0.5     # see Scan._last_use
 MAC_SKIP = {"/System/Volumes", "/Volumes", "/dev", "/net", "/home"}  # the same files again, or other disks
 
 
 class Node:
-    """A file (children is None) or a folder. `row` is the position in the parent, as shown in the tree."""
+    """A file (children is None) or a folder. `row` is the position in the parent, as shown in the tree.
+    `used`: a folder's day of last use (days since 1970); a file's (day of the last change, day of the last read)."""
 
-    __slots__ = ("name", "parent", "children", "size", "files", "mtime", "row", "denied")
+    __slots__ = ("name", "parent", "children", "size", "files", "mtime", "row", "denied", "used")
 
     def __init__(self, name: str, parent: Optional["Node"], is_dir: bool, size: int = 0, mtime: float = 0.0) -> None:
         self.name = name
@@ -43,6 +47,7 @@ class Node:
         self.mtime = mtime
         self.row = 0
         self.denied = False
+        self.used = 0 if is_dir else (int(mtime // DAY), 0)
 
     @property
     def is_dir(self) -> bool:
@@ -90,9 +95,9 @@ class Stats:
             entry[1] += count
         return result
 
-    def remove(self, node: Node) -> None:
+    def remove(self, *nodes: Node) -> None:
         gone = set()
-        for item in node.walk_files():
+        for item in (file for node in nodes for file in node.walk_files()):
             gone.add(id(item))
             entry = self.extensions.get(extension(item.name))
             if entry:
@@ -142,6 +147,7 @@ class Scan:
         self._ready = threading.Condition()
         self._busy = 0
         self._links: set[tuple[int, int]] = set()
+        self._days: dict[tuple[int, int], tuple[int, int]] = {}     # equal pairs share one object
         self._error: Optional[BaseException] = None
 
     def progress(self) -> tuple[int, int]:
@@ -226,7 +232,13 @@ class Scan:
                         found.append((node, entry.path))
                         continue
                     size = self._size(info, entry.path)
-                    children.append(Node(entry.name, folder, False, size, info.st_mtime))
+                    node = Node(entry.name, folder, False, size, info.st_mtime)
+                    # A new copy keeps the old date of change, so the day it was created counts too.
+                    changed = int(max(info.st_mtime, getattr(info, "st_birthtime", 0)) // DAY)
+                    read = int(info.st_atime // DAY)
+                    days = (changed, read if read > changed else 0)
+                    node.used = self._days.setdefault(days, days)
+                    children.append(node)
                     counts[0] += 1
                     counts[1] += size
         except FileNotFoundError:
@@ -249,6 +261,8 @@ class Scan:
     def _finish(self) -> None:
         extensions = self.stats.extensions
         big: dict[str, list[Node]] = {}
+        reads: dict[int, tuple[int, dict[int, int]]] = {}    # id(folder) -> see _last_use
+        today = int(time.time() // DAY)
         for folder in reversed(self._folders):
             size = files = 0
             newest = 0.0
@@ -269,6 +283,7 @@ class Scan:
                         big.setdefault(BY_EXTENSION.get(ext, "other"), []).append(child)
             folder.size, folder.files = size, files
             folder.mtime = newest or folder.mtime
+            self._last_use(folder, reads, today)
             folder.children.sort(key=_by_size, reverse=True)
             for row, child in enumerate(folder.children):
                 child.row = row
@@ -276,6 +291,31 @@ class Scan:
         for name, files in big.items():
             files.sort(key=_by_size, reverse=True)
             self.stats.largest[name] = files[:TOP_FILES]
+
+    @staticmethod
+    def _last_use(folder: Node, reads: dict[int, tuple[int, dict[int, int]]], today: int) -> None:
+        """The newest day a file in the folder was changed or opened.
+
+        When most files of a folder were last read on one day, that was a program going through all of them (an
+        antivirus, a backup, thumbnails) and not somebody using the folder, so that day does not count.
+        `reads` passes (newest change, {day: files last read then}) of every folder to its parent.
+        """
+        newest, days = 0, {}
+        for child in folder.children:
+            if child.children is None:
+                changed, read = child.used
+                if read:
+                    days[read] = days.get(read, 0) + 1
+            else:
+                changed, inside = reads.pop(id(child))
+                for day, count in inside.items():
+                    days[day] = days.get(day, 0) + count
+            if newest < changed <= today:       # a date in the future is a broken one
+                newest = changed
+        if folder.files >= BULK_FILES:
+            days = {day: count for day, count in days.items() if count < folder.files * BULK_SHARE}
+        reads[id(folder)] = newest, days
+        folder.used = max([newest, *(day for day in days if day <= today)])
 
 
 def _by_size(node: Node) -> int:

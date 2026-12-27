@@ -52,7 +52,7 @@ IS_WIN = sys.platform == "win32"
 
 def version() -> str:
     ref = os.environ.get("GITHUB_REF_NAME", "")
-    return ref[1:] if ref.startswith("v") else "1.0.0"
+    return ref[1:] if ref.startswith("v") else "1.1.0"
 
 
 def default_platform() -> str:

@@ -21,8 +21,9 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from spaceit import i18n, theme  # noqa: E402
 from spaceit.app import ICON  # noqa: E402
+from spaceit.engine import suggest  # noqa: E402
 from spaceit.engine.drives import Drive  # noqa: E402
-from spaceit.engine.scanner import Node, Scan  # noqa: E402
+from spaceit.engine.scanner import DAY, Node, Scan  # noqa: E402
 from spaceit.settings import Settings  # noqa: E402
 from spaceit.ui.window import MainWindow  # noqa: E402
 
@@ -91,8 +92,17 @@ theme.apply(app)
 (ROOT / "docs").mkdir(exist_ok=True)
 scan = demo_scan()
 disks = [Drive("C:\\", "Windows", 476 * GB, 476 * GB - scan.root.size), Drive("D:\\", "Data", 1863 * GB, 120 * GB)]
+programs: list = []
 window = MainWindow(Settings(), ICON, find_drives=lambda: disks)
 window.clean._find = lambda: []
+for name, days in (("Holiday 2026", 140), ("game-prototype", 410), ("Backup", 260)):
+    node = next(n for n in scan._folders if n.name == name)
+    node.used = int(time.time() // DAY) - days
+for name, days, size in (("Pixel Kart", 205, 13.7), ("Studio Suite", 330, 8.5), ("Photo Wizard 9", 512, 2.3),
+                         ("Old VPN Client", 640, 0.2)):
+    programs.append(suggest.Program(name, f"C:\\Games\\{name}" if name == "Pixel Kart" else f"C:\\Program Files\\{name}",
+                                    time.time() - days * DAY, int(size * GB)))
+window.suggest._find = lambda: suggest.Programs(programs, 12, [p.folder for p in programs] + ["C:\\Games\\Star Harbor"])
 window.show()
 save(window, "start")
 window.scan = scan
@@ -112,6 +122,11 @@ for key, size, files in (("temp", 3.3 * GB, 490), ("browsers", 1.9 * GB, 8412), 
     window.clean.rows[key].set_result(int(size), files)
 window.show_section("cleanup")
 save(window, "cleanup")
+window.show_section("suggest")
+while window.suggest.programs is None:
+    app.processEvents()
+window.suggest.table.selectRow(0)
+save(window, "suggestions")
 window.show_section("map")
 i18n.set_language("pl")
 window.settings.language = "pl"

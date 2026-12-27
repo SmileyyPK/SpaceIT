@@ -20,6 +20,7 @@ PATHS = {
            '<rect x="15" y="15" width="6" height="6" rx="2"/>',
     "files": '<path d="M4 6h16M4 12h11M4 18h6"/>',
     "cleanup": '<path d="M14 4l6 6M17 7l-6 6"/><path d="M12 10l-2-2c-2 3-4 4-7 4 1 5 4 8 9 9 0-3 1-5 4-7l-2-2"/>',
+    "suggest": '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>',
     "drive": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18M7 16.5h.01"/>',
     "file": '<path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5"/>',
     "settings": '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',

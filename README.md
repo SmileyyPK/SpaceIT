@@ -6,7 +6,8 @@
 
 <p align="center">
   <b>See what takes up your disk, and clean it up. For Windows and macOS.</b><br>
-  A map of the whole disk like in WinDirStat, with a fresh look, the largest files and a safe cleanup of caches.
+  A map of the whole disk like in WinDirStat, with a fresh look, the largest files, a safe cleanup of caches
+  and suggestions of what you no longer use.
 </p>
 
 <p align="center">
@@ -37,6 +38,7 @@
 | **Disk map** | Every file is a tile: the bigger the file, the bigger the tile, and the colour is its type. Next to it a folder tree with sizes and shares. |
 | **Largest files** | The 300 biggest files, by type, with search. Select and move to the Bin. |
 | **Cleanup** | Temporary files, browser, game and app caches, crash reports and the Bin, each with its size. |
+| **Suggestions** | Programs you haven't started and folders nobody has used for a month, three months, half a year, a year or two. |
 
 SpaceIT only reads names and sizes until you decide to remove something, and it asks before every removal. The
 interface is in English by default, Polish is one click away in Settings.
@@ -50,6 +52,8 @@ interface is in English by default, Polish is one click away in Settings.
   - [The disk map](#the-disk-map)
   - [Largest files](#largest-files)
   - [Cleanup](#cleanup)
+  - [Suggestions](#suggestions)
+  - [Bin or for good](#bin-or-for-good)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Settings](#settings)
 - [How sizes are counted](#how-sizes-are-counted)
@@ -75,7 +79,9 @@ interface is in English by default, Polish is one click away in Settings.
 
 **Cleaning up**
 
-- 🗑️ **To the Bin, not for good.** Files you remove can be restored.
+- 🗑️ **To the Bin** by default, so files you remove can be restored.
+- 🔥 **Or for good.** Shift+Delete (⌥⌘⌫ on a Mac) skips the Bin and frees the space right away.
+- 💡 **Suggestions** based on when a program was last started and a folder last used.
 - 🧹 **Safe cleanup** of things programs create again by themselves, with the size of each before you start.
 - 🛡️ **Protected places.** Windows or macOS folders, whole disks and your home folder can't be removed.
 - ✋ **Always asks first,** and Cancel is the default button.
@@ -125,7 +131,7 @@ folders such as Documents and Downloads. To see the whole disk, turn on **SpaceI
 | **Click a tile** | selects the file on the map and in the tree |
 | **Double-click a tile** | goes one folder deeper towards that file |
 | **Path above the map** | goes back to any folder above |
-| **Right-click** | open, show in Explorer or Finder, zoom in, copy the path, move to the Bin |
+| **Right-click** | open, show in Explorer or Finder, zoom in, copy the path, move to the Bin, delete permanently |
 | **Click a file type** | highlights it on the map; a second click turns it off |
 
 Programs and scripts are not started from the map: **Open** shows them in their folder instead.
@@ -135,7 +141,7 @@ Programs and scripts are not started from the map: **Open** shows them in their 
 ### Largest files
 
 The biggest files of the last scan. Choose a type, search by name or folder, select one or more (Ctrl or Shift) and
-click **Move to Bin**. Double-click shows the file on the map.
+click **Move to Bin** or **Delete permanently**. Double-click shows the file on the map.
 
 ![Largest files](docs/files.jpg)
 
@@ -160,18 +166,51 @@ Only items found on your computer are listed. Point at one to see its folders.
 **Cleanup deletes for good**, because moving a cache to the Bin would free nothing. That's why it works only in the
 folders above, never follows links to other places and skips files that are in use.
 
+### Suggestions
+
+![Suggestions: unused programs and folders](docs/suggestions.jpg)
+
+Choose how long something must have been unused: a month, 3 months (the default), 6 months, a year or 2 years. The
+biggest items are first. Nothing is ticked or removed for you.
+
+| | Where the date comes from | What you can do |
+|---|---|---|
+| **Programs** | the last start remembered by Windows, by Steam for its games, or by macOS | **Uninstall** opens the program's own uninstaller; on a Mac the app goes to the Bin |
+| **Folders** (50 MB or more, after a scan) | the last time any file inside was changed or opened | show on the map, move to the Bin, delete permanently |
+
+- **Programs without a known last start are not listed,** only counted above the table. On Windows these are for
+  example games started by a launcher other than Steam. Programs that are running now are left out, too.
+- **Read by a program is not used.** When most files of a folder were last read on one day, that was an antivirus, a
+  backup or thumbnails, so that day doesn't count. The same happens when you open a whole folder of films once.
+- **Not suggested:** system folders, `Program Files`, `AppData` or `Library`, folders of installed programs, folders
+  with a dot in front (`.cargo`), and single parts of a program that is still in use.
+
+A date is only a hint: a folder with old family photos is unused, too. Check before you remove anything.
+
+### Bin or for good
+
+| | Shortcut | Restore? | Space is free |
+|---|:---:|:---:|---|
+| **Move to Bin** | **Delete** (Mac: **⌘⌫**) | yes | after the Bin is emptied |
+| **Delete permanently** | **Shift+Delete** (Mac: **⌥⌘⌫**) | **no** | right away |
+
+Both are also in the right-click menu, both ask first, and both refuse the [protected places](#privacy-and-security).
+Deleting for good never follows links: the link goes, what it points to stays. A file in use is left where it is and
+the rest of the folder is deleted.
+
 ## Keyboard shortcuts
 
 On a Mac use ⌘ instead of Ctrl.
 
 | Action | Shortcut |
 |---|:---:|
-| Disk map, Largest files, Cleanup | **Ctrl+1**, **Ctrl+2**, **Ctrl+3** |
+| Disk map, Largest files, Cleanup, Suggestions | **Ctrl+1**, **Ctrl+2**, **Ctrl+3**, **Ctrl+4** |
 | Settings | **Ctrl+,** |
 | Choose a folder | **Ctrl+O** |
 | Scan again | **F5** |
 | Search the largest files | **Ctrl+F** |
-| Move the selection to the Bin | **Delete** |
+| Move the selection to the Bin | **Delete** (Mac: **⌘⌫**) |
+| Delete the selection permanently | **Shift+Delete** (Mac: **⌥⌘⌫**) |
 | One folder up on the map | **Backspace** or the mouse's back button |
 
 ## Settings
@@ -204,11 +243,13 @@ That's why the total can differ a little from what the system shows for the disk
   of your data. Turn it off with the environment variable `SMILEYY_NO_UPDATE_CHECK=1`.
 - 📄 **Files are not opened.** The scan reads names, sizes and dates. The result lives in memory and disappears when
   you close the app.
-- 🛡️ **What can't be moved to the Bin:** whole disks, the system folder with everything in it, the main folders such as
+- 🛡️ **What can't be removed:** whole disks, the system folder with everything in it, the main folders such as
   `Program Files`, `Users` and `AppData`, your home folder and its Desktop, Documents, Downloads, Pictures, Music
   and Videos (you can remove what is inside them).
 - ⚠️ **Too big for the Bin?** On Windows the system then asks whether to delete the file for good. Nothing is deleted
   silently.
+- 🕒 **Suggestions stay here, too.** The list of programs and their last starts is read when you open the tab, kept in
+  memory and never sent anywhere.
 - 🔐 **No admin rights** are needed.
 - 📂 **Settings** are stored in `%APPDATA%\SpaceIT\settings.json` on Windows and in
   `~/Library/Application Support/SpaceIT/settings.json` on a Mac.
@@ -234,7 +275,7 @@ them; on a Mac turn on **Full Disk Access** for SpaceIT.
 - **Another program is using it:** close the program and try again.
 - **The system needs this place:** SpaceIT protects it on purpose.
 - **The path is too long:** the Recycle Bin doesn't accept paths of 260 characters or more. Move the folder closer to
-  the root of the disk first.
+  the root of the disk first, or use **Delete permanently**.
 </details>
 
 <details>
@@ -276,6 +317,8 @@ The tests check:
 - **scanning:** sizes, order, links, long paths, sparse files, cancelling, the same result with any number of threads;
 - **the map:** the area of every tile matches its size, tiles don't overlap or stick out;
 - **the Bin:** protected places, and a real move to the Bin (only on GitHub's machines);
+- **deleting for good:** links, read-only files, files in use, long paths, protected places;
+- **suggestions:** dates of folders, programs from the registry and Steam, what must never be suggested;
 - **cleanup:** only inside its folders, links untouched, fresh and used files left alone;
 - **the window:** scanning, map and tree selecting together, sorting, removing, nothing happens without a “yes”;
 - **translations:** every key in both languages with the same placeholders;
@@ -294,7 +337,8 @@ spaceit/
 │   ├── treemap.py          // squarified layout of the tiles
 │   ├── categories.py       // extensions, file types and their colours
 │   ├── cleanup.py          // caches and temporary files: counting and deleting
-│   ├── trash.py            // moving to the Bin and the protected places
+│   ├── suggest.py          // unused programs and folders
+│   ├── trash.py            // the Bin, deleting for good and the protected places
 │   └── drives.py           // disks and their free space
 ├── ui/
 │   ├── window.py           // sidebar, pages, scanning and removing in the background
@@ -303,6 +347,7 @@ spaceit/
 │   ├── tree_view.py        // the folder tree
 │   ├── files_page.py       // Largest files
 │   ├── clean_page.py       // Cleanup
+│   ├── suggest_page.py     // Suggestions
 │   ├── settings_page.py    // Settings
 │   └── base.py, icons.py, actions.py, dialogs.py
 ├── theme.py, i18n.py, settings.py, paths.py, fmt.py
@@ -326,7 +371,7 @@ The [`release.yml`](.github/workflows/release.yml) workflow in GitHub Actions ru
 Windows and both kinds of Macs and publishes it in Releases:
 
 ```bash
-git tag v1.0.1
+git tag v1.1.1
 git push --tags
 ```
 

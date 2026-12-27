@@ -14,9 +14,9 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (QAbstractButton, QHBoxLayout, QLabel, QMenu, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import fmt, selfupdate, theme
-from ..engine import trash
+from ..engine import suggest, trash
 from ..engine.drives import drives
-from ..engine.scanner import Node, Scan
+from ..engine.scanner import Node, Scan, long_path
 from ..i18n import t
 from ..settings import Settings
 from . import actions
@@ -27,9 +27,10 @@ from .files_page import FilesPage
 from .icons import pixmap
 from .map_page import MapPage
 from .settings_page import SettingsPage
+from .suggest_page import SuggestPage
 from .tree_view import outermost
 
-SECTIONS = ("map", "files", "cleanup", "settings")
+SECTIONS = ("map", "files", "cleanup", "suggest", "settings")
 MOD = "⌘" if sys.platform == "darwin" else "Ctrl+"
 
 
@@ -201,6 +202,7 @@ class MainWindow(QWidget):
     check_updates = Signal()
     _scanned = Signal(object, object)       # Scan, error or None (from the scan thread)
     _trashed = Signal(object, object)       # moved nodes, [(node, TrashError)] (from the Bin thread)
+    _uninstalled = Signal(object, object)   # Program, True / False / TrashError (from the uninstall thread)
 
     def __init__(self, settings: Settings, icon_path: str, find_drives=drives) -> None:
         super().__init__()
@@ -211,6 +213,7 @@ class MainWindow(QWidget):
         self.scan: Optional[Scan] = None        # finished and shown
         self.running: Optional[Scan] = None
         self.trashing = False
+        self.forever = False                    # the removal that is running deletes for good
         self.setWindowTitle("SpaceIT")
         self.setAcceptDrops(True)
         self.setMinimumSize(1080, 700)
@@ -222,6 +225,7 @@ class MainWindow(QWidget):
         self.toast = Toast(self)
         self._scanned.connect(self._on_scanned)
         self._trashed.connect(self._on_trashed)
+        self._uninstalled.connect(self._on_uninstalled)
         self.build()
         for number, key in enumerate(SECTIONS[:-1], start=1):
             QShortcut(QKeySequence(f"Ctrl+{number}"), self, activated=lambda k=key: self.show_section(k))
@@ -234,6 +238,7 @@ class MainWindow(QWidget):
         """(Re)creates the sidebar and pages, e.g. after a language change."""
         if self._content is not None:
             self.clean.stop()
+            self.suggest.stop()
             self._root.removeWidget(self._content)
             self._content.hide()
             self._content.deleteLater()
@@ -251,7 +256,9 @@ class MainWindow(QWidget):
         self.stack = QStackedWidget()
         self.map, self.files = MapPage(), FilesPage()
         self.clean, self.options = CleanPage(), SettingsPage(self.settings)
-        self.pages = {"map": self.map, "files": self.files, "cleanup": self.clean, "settings": self.options}
+        self.suggest = SuggestPage()
+        self.pages = {"map": self.map, "files": self.files, "cleanup": self.clean, "suggest": self.suggest,
+                      "settings": self.options}
         for key in SECTIONS:
             self.stack.addWidget(self.pages[key])
         self.map.start.chosen.connect(self.start_scan)
@@ -261,11 +268,19 @@ class MainWindow(QWidget):
         result.rescan.connect(self.rescan)
         result.menu_requested.connect(self.show_menu)
         result.trash_requested.connect(self.trash)
+        result.forever_requested.connect(lambda nodes: self.trash(nodes, forever=True))
         result.open_requested.connect(lambda node: actions.open_path(node.path))
         self.files.go_to_map.connect(lambda: self.show_section("map"))
         self.files.show_requested.connect(self.show_node)
         self.files.menu_requested.connect(self.show_menu)
         self.files.trash_requested.connect(self.trash)
+        self.files.forever_requested.connect(lambda nodes: self.trash(nodes, forever=True))
+        self.suggest.go_to_map.connect(lambda: self.show_section("map"))
+        self.suggest.show_requested.connect(self.show_node)
+        self.suggest.menu_requested.connect(self.show_menu)
+        self.suggest.trash_requested.connect(self.trash)
+        self.suggest.forever_requested.connect(lambda nodes: self.trash(nodes, forever=True))
+        self.suggest.uninstall_requested.connect(self.uninstall)
         self.clean.toast.connect(self.toast.show_text)
         self.clean.cleaned.connect(self.refresh_drives)
         self.options.language_changed.connect(self.language_changed.emit)
@@ -289,6 +304,8 @@ class MainWindow(QWidget):
         self.stack.setCurrentWidget(self.pages[key])
         if key == "cleanup" and not self.clean.measured:
             self.clean.measure()
+        if key == "suggest" and not self.suggest.loaded:
+            self.suggest.load()
 
     def highlight_settings(self) -> None:
         self.show_section("settings")
@@ -360,6 +377,7 @@ class MainWindow(QWidget):
         self.map.result.show_scan(self.scan)
         self.map.setCurrentWidget(self.map.result)
         self.files.set_stats(self.scan.stats)
+        self.suggest.set_root(self.scan.root)
 
     def new_scan(self) -> None:
         self.refresh_drives()
@@ -408,19 +426,25 @@ class MainWindow(QWidget):
                     menu.addAction(t("act.up"), self.map.result.zoom_out)
         menu.addAction(t("act.copy"), lambda: actions.copy([n.path for n in nodes]))
         menu.addSeparator()
-        remove = menu.addAction(t("act.trash"), lambda: self.trash(nodes))
-        remove.setEnabled(not self.trashing and not any(trash.is_protected(n.path) for n in nodes))
+        allowed = not self.trashing and not any(trash.is_protected(n.path) for n in nodes)
+        for text, key, forever in (("act.trash", actions.TRASH_KEY, False), ("act.forever", actions.FOREVER_KEY, True)):
+            remove = menu.addAction(t(text), lambda f=forever: self.trash(nodes, forever=f))
+            remove.setShortcut(QKeySequence(key))       # shown only; the pages handle the keys
+            remove.setShortcutContext(Qt.WidgetShortcut)
+            remove.setShortcutVisibleInContextMenu(True)
+            remove.setEnabled(allowed)
         return menu
 
-    def trash(self, nodes: list) -> None:
-        """Asks, then moves the files to the Bin in the background."""
+    def trash(self, nodes: list, forever: bool = False) -> None:
+        """Asks, then moves the files to the Bin, or deletes them for good, in the background."""
         nodes = [n for n in outermost(nodes) if n.parent is not None]
         if not nodes or self.trashing or self.running is not None:
             return
         paths = [(node, node.path) for node in nodes]
         blocked = next((node for node, path in paths if trash.is_protected(path)), None)
         if blocked is not None:
-            self.toast.show_text(t("trash.failed", name=blocked.name, reason=t("trash.err.protected")))
+            self.toast.show_text(t("forever.failed" if forever else "trash.failed", name=blocked.name,
+                                   reason=t("trash.err.protected")))
             return
         size = fmt.size(sum(n.size for n in nodes))
         if len(nodes) == 1:
@@ -428,19 +452,21 @@ class MainWindow(QWidget):
         else:
             names = "\n".join(f"• {n.name}" for n in nodes[:6]) + ("\n…" if len(nodes) > 6 else "")
             text = t("trash.many", count=len(nodes), size=size, names=names)
-        note = t("trash.note")
+        kind = "forever" if forever else "trash"
+        note = t(f"{kind}.note")
         if any("program files" in path.lower() or path.startswith("/Applications/") for _, path in paths):
             note = t("trash.programs") + "\n\n" + note
-        if not ask(self, t("trash.title"), text, t("trash.confirm"), note):
+        if not ask(self, t(f"{kind}.title"), text, t(f"{kind}.confirm"), note):
             return
-        self.trashing = True
-        self.toast.show_text(t("trash.working"), stay=True)
+        self.trashing, self.forever = True, forever
+        self.toast.show_text(t(f"{kind}.working"), stay=True)
+        remove = trash.delete_forever if forever else trash.move_to_trash
 
         def work() -> None:
             moved, failed = [], []
             for node, path in paths:
                 try:
-                    trash.move_to_trash(path)
+                    remove(path)
                     moved.append(node)
                 except OSError as error:
                     failed.append((node, error))
@@ -450,19 +476,62 @@ class MainWindow(QWidget):
 
     def _on_trashed(self, moved: list, failed: list) -> None:
         self.trashing = False
+        kind = "forever" if self.forever else "trash"
+        if self.forever:        # a folder with a file in use loses everything else
+            moved = moved + [gone for node, _ in failed for gone in vanished(node)]
         size = fmt.size(sum(n.size for n in moved))
         if moved:
             self.map.result.remove(moved)
             self.files.refresh()
+            self.suggest.refresh()
             self.refresh_drives()
             self.clean.measured = False     # the Bin has changed
         if not failed:
-            self.toast.show_text(t("trash.done", size=size))
+            self.toast.show_text(t(f"{kind}.done", size=size))
             return
         node, error = failed[0]
         reason = t(f"trash.err.{getattr(error, 'reason', 'failed')}")
-        self.toast.show_text(t("trash.partly", size=size, count=len(failed), reason=reason) if moved
-                             else t("trash.failed", name=node.name, reason=reason))
+        self.toast.show_text(t(f"{kind}.partly", size=size, count=len(failed), reason=reason) if moved
+                             else t(f"{kind}.failed", name=node.name, reason=reason))
+
+    def uninstall(self, program: suggest.Program) -> None:
+        """Windows: starts the program's own uninstaller. macOS: moves the app to the Bin."""
+        if self.trashing or self.running is not None:
+            return
+        note = t("uninstall.note_mac" if actions.IS_MAC else "uninstall.note")
+        text = t("uninstall.text", name=program.name, folder=program.folder)
+        if not ask(self, t("uninstall.title"), text, t("act.uninstall"), note):
+            return
+
+        def work() -> None:
+            try:
+                if actions.IS_MAC:
+                    trash.move_to_trash(program.folder)
+                    result = True
+                else:
+                    result = suggest.start_uninstaller(program)
+            except OSError as error:
+                result = error
+            self._uninstalled.emit(program, result)
+
+        threading.Thread(target=work, name="uninstall", daemon=True).start()
+
+    def _on_uninstalled(self, program: suggest.Program, result) -> None:
+        if result is not True:
+            reason = t(f"trash.err.{getattr(result, 'reason', 'failed')}")
+            self.toast.show_text(t("uninstall.failed", name=program.name, reason=reason))
+            return
+        if not actions.IS_MAC:
+            self.toast.show_text(t("uninstall.started", name=program.name))
+            return
+        self.suggest.forget(program)
+        node = suggest.find_node(self.scan.root, program.folder) if self.scan and self.running is None else None
+        if node is not None and node.parent is not None:
+            self.map.result.remove([node])
+            self.files.refresh()
+        self.clean.measured = False
+        self.refresh_drives()
+        self.toast.show_text(t("trash.done", size=fmt.size(program.size)))
 
     # --- window --------------------------------------------------------------------------------------------
 
@@ -474,9 +543,22 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         if self.trashing or self.clean.busy:    # let it finish
-            self.toast.show_text(t("trash.working") if self.trashing else t("clean.working"))
+            self.toast.show_text(t("forever.working" if self.forever else "trash.working") if self.trashing
+                                 else t("clean.working"))
             event.ignore()
             return
         if self.running is not None:
             self.running.cancel()
         event.accept()
+
+
+def vanished(node: Node) -> list[Node]:
+    """The highest nodes that are no longer on the disk, e.g. after deleting a folder with one file in use."""
+    result, stack = [], [(node, node.path)]
+    while stack:
+        item, path = stack.pop()
+        if not os.path.lexists(long_path(path)):
+            result.append(item)
+        else:
+            stack.extend((child, os.path.join(path, child.name)) for child in item.children or ())
+    return result

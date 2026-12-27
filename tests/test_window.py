@@ -3,17 +3,17 @@
 import time
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QItemSelectionModel, QPointF, Qt
 from PySide6.QtTest import QTest
 
 from spaceit import i18n
 from spaceit.app import ICON
-from spaceit.engine import trash, treemap
+from spaceit.engine import suggest, trash, treemap
 from spaceit.engine.cleanup import Target
 from spaceit.engine.drives import Drive
 from spaceit.engine.trash import TrashError
 from spaceit.settings import Settings
-from spaceit.ui import clean_page
+from spaceit.ui import actions, clean_page
 from spaceit.ui import window as window_module
 from spaceit.ui.window import MainWindow
 
@@ -36,8 +36,11 @@ def window(qapp, monkeypatch):
     monkeypatch.setattr(trash, "bin_size", lambda: (5 * MB, 2))
     monkeypatch.setattr(trash, "empty_bin", forbidden)
     monkeypatch.setattr(trash, "move_to_trash", forbidden)
+    monkeypatch.setattr(trash, "delete_forever", forbidden)
+    monkeypatch.setattr(suggest, "start_uninstaller", forbidden)
     result = MainWindow(Settings(), ICON, find_drives=lambda: [Drive("C:\\", "Test", 1000 * MB, 100 * MB)])
     result.clean._find = lambda: []
+    result.suggest._find = lambda: suggest.Programs([])
     result.show()
     qapp.processEvents()
     yield result
@@ -118,6 +121,99 @@ def test_moving_to_the_bin(loaded, qapp, monkeypatch):
     assert loaded.map.result.model.rowCount(loaded.map.result.model.index_of(find(loaded.scan, "Films"))) == 2
 
 
+def press(widget, forever=False):
+    key = Qt.Key_Backspace if actions.IS_MAC else Qt.Key_Delete
+    held = Qt.ControlModifier if actions.IS_MAC else Qt.NoModifier
+    if forever:
+        held = Qt.ControlModifier | Qt.AltModifier if actions.IS_MAC else Qt.ShiftModifier
+    QTest.keyClick(widget, key, held)
+
+
+def test_keys_choose_bin_or_deleting(loaded, qapp, monkeypatch):
+    done = []
+    monkeypatch.setattr(trash, "move_to_trash", lambda path: done.append(("bin", path)))
+    monkeypatch.setattr(trash, "delete_forever", lambda path: done.append(("gone", path)))
+    monkeypatch.setattr(window_module, "ask", lambda *a, **k: True)
+    film, photos, picture = (find(loaded.scan, *p) for p in (("Films", "b.mkv"), ("Photos",), ("Photos", "p.jpg")))
+    paths = film.path, photos.path
+    loaded.map.result.show_in_tree(film)
+    press(loaded.map.result.tree, forever=True)
+    wait(qapp, lambda: not loaded.trashing)
+    assert "Deleted permanently" in loaded.toast.text.text()
+    loaded.map.result.show_in_tree(photos)
+    press(loaded.map.result.tree)
+    wait(qapp, lambda: not loaded.trashing)
+    assert done == [("gone", paths[0]), ("bin", paths[1])]
+    loaded.show_section("files")
+    loaded.files.table.selectRow(0)
+    chosen = loaded.files.nodes()[0].path
+    press(loaded.files.table, forever=True)
+    wait(qapp, lambda: not loaded.trashing)
+    assert done[-1] == ("gone", chosen) and loaded.scan.root.files == 2
+    assert picture not in [n for n, _ in loaded.files.model.rows]
+
+
+def test_deleting_for_good_asks_and_says_so(loaded, monkeypatch):
+    asked = []
+    monkeypatch.setattr(window_module, "ask", lambda *a, **k: asked.append(a) and False)
+    loaded.trash([find(loaded.scan, "Films")], forever=True)
+    assert asked[0][3] == "Delete permanently" and "can't be undone" in asked[0][4]
+    assert not loaded.trashing and loaded.scan.root.files == 6
+
+
+def test_half_deleted_folder_shows_what_is_left(window, qapp, tmp_path, monkeypatch):
+    for name in ("used", "a", "b"):
+        write(tmp_path / "game" / f"{name}.bin", 50_000)
+    window.start_scan(str(tmp_path))
+    wait(qapp, lambda: window.scan is not None)
+
+    def partly(path):
+        (tmp_path / "game" / "a.bin").unlink()
+        (tmp_path / "game" / "b.bin").unlink()
+        raise TrashError("in_use")
+
+    monkeypatch.setattr(trash, "delete_forever", partly)
+    monkeypatch.setattr(window_module, "ask", lambda *a, **k: True)
+    window.trash([find(window.scan, "game")], forever=True)
+    wait(qapp, lambda: not window.trashing)
+    assert [n.name for n in find(window.scan, "game").children] == ["used.bin"]
+    assert "not fully deleted: 1" in window.toast.text.text()
+
+
+def test_suggestions_page(loaded, qapp, monkeypatch, tmp_path):
+    write(tmp_path / "Tool" / "tool.exe", 5000)
+    old = suggest.Program("Tool", str(tmp_path / "Tool"), 1_600_000_000, uninstall="x.exe")
+    fresh, running = suggest.Program("Fresh", "C:\\F", time.time()), suggest.Program("Runs", "C:\\R", 1.0, running=True)
+    page = loaded.suggest
+    page._find = lambda: suggest.Programs([old, fresh, running], unknown=4)
+    loaded.show_section("suggest")
+    wait(qapp, lambda: page.programs is not None and old.size)
+    assert [row.name for row in page.model.rows] == ["Films", "Tool"]       # Photos is too small
+    assert old.size == 5000 and "not listed: 4" in page.summary.text()
+    started = []
+    monkeypatch.setattr(suggest, "start_uninstaller", lambda program: started.append(program) or True)
+    monkeypatch.setattr(trash, "move_to_trash", started.append)
+    page.table.selectRow(1)
+    assert page.uninstall.isVisible() and not page.trash.isVisible() and not page.nodes()
+    monkeypatch.setattr(window_module, "ask", lambda *a, **k: False)
+    page.uninstall.click()
+    press(page.table, forever=True)     # a program's files are never deleted with the key
+    assert not started
+    monkeypatch.setattr(window_module, "ask", lambda *a, **k: True)
+    page.uninstall.click()
+    wait(qapp, lambda: started)
+    qapp.processEvents()
+    assert started == [str(tmp_path / "Tool") if actions.IS_MAC else old]
+    page.table.selectionModel().select(page.model.index(0, 0), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+    assert page.trash.isVisible() and not page.uninstall.isVisible()
+    gone = []
+    monkeypatch.setattr(trash, "delete_forever", gone.append)
+    films = page.nodes()[0].path
+    page.forever.click()
+    wait(qapp, lambda: not loaded.trashing)
+    assert gone == [films] and "Films" not in [row.name for row in page.model.rows]
+
+
 def test_nothing_happens_without_a_yes(loaded, monkeypatch):
     monkeypatch.setattr(window_module, "ask", lambda *a, **k: False)
     loaded.trash([find(loaded.scan, "Films")])
@@ -143,7 +239,7 @@ def test_protected_place_is_refused_before_asking(loaded, monkeypatch):
     node = find(loaded.scan, "Films")
     loaded.trash([node])
     assert not asked and not loaded.trashing
-    assert not loaded.build_menu([node]).actions()[-1].isEnabled()
+    assert not any(action.isEnabled() for action in loaded.build_menu([node]).actions()[-2:])
 
 
 def test_largest_files_filter(loaded):

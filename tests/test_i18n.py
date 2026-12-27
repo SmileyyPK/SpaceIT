@@ -6,7 +6,7 @@ from pathlib import Path
 
 from spaceit import i18n
 from spaceit.engine.categories import CATEGORIES
-from spaceit.ui import files_page, tree_view, window
+from spaceit.ui import files_page, suggest_page, tree_view, window
 
 EN, PL = i18n.STRINGS["en"], i18n.STRINGS["pl"]
 
@@ -29,8 +29,12 @@ def test_every_key_in_code_exists():
             used |= set(re.findall(r"""(?<!selfupdate\.)\bt\(\s*["']([a-z_]+\.[a-z0-9_.]+)["']""",
                                    path.read_text(encoding="utf-8")))
     used |= {f"type.{name}" for name in CATEGORIES} | {f"nav.{name}" for name in window.SECTIONS}
-    used |= {f"col.{name}" for name in tree_view.COLUMNS + files_page.COLUMNS}
+    used |= {f"col.{name}" for name in tree_view.COLUMNS + files_page.COLUMNS + suggest_page.COLUMNS}
     used |= {f"trash.err.{name}" for name in ("protected", "missing", "in_use", "cancelled", "long", "failed")}
+    used |= {f"{kind}.{name}" for kind in ("trash", "forever")
+             for name in ("title", "note", "confirm", "working", "done", "failed", "partly")}
+    used |= {f"suggest.age_{days}" for days in suggest_page.AGES}
+    used |= {f"suggest.{name}" for name in ("all", "programs", "folders")}
     for key in ("temp", "browsers", "shaders", "chat", "dumps", "dev", "bin"):
         used |= {f"clean.{key}", f"clean.{key}_text"}
     assert sorted(used - set(EN)) == []

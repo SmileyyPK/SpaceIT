@@ -14,6 +14,7 @@ from .. import fmt, theme
 from ..engine.categories import CATEGORIES, COLORS, category
 from ..engine.scanner import Node, Stats
 from ..i18n import t
+from . import actions
 from .base import GlassPanel, button, label
 from .icons import pixmap
 
@@ -69,6 +70,7 @@ class FilesPage(QStackedWidget):
     show_requested = Signal(object)             # Node
     menu_requested = Signal(object, object)     # [Node], global position
     trash_requested = Signal(object)            # [Node]
+    forever_requested = Signal(object)          # [Node]
 
     def __init__(self) -> None:
         super().__init__()
@@ -139,6 +141,8 @@ class FilesPage(QStackedWidget):
         foot = QHBoxLayout()
         self.selected = label("", 13, theme.MUTED)
         foot.addWidget(self.selected, 1)
+        self.forever = button(t("act.forever"), self._forever, primary=False)
+        foot.addWidget(self.forever)
         self.trash = button(t("act.trash"), self._trash)
         foot.addWidget(self.trash)
         root.addLayout(foot)
@@ -175,6 +179,7 @@ class FilesPage(QStackedWidget):
     def _selection(self, *_) -> None:
         nodes = self.nodes()
         self.trash.setEnabled(bool(nodes))
+        self.forever.setEnabled(bool(nodes))
         self.selected.setText(t("files.selected", count=len(nodes), size=fmt.size(sum(n.size for n in nodes)))
                               if nodes else "")
 
@@ -185,8 +190,12 @@ class FilesPage(QStackedWidget):
     def _trash(self) -> None:
         self.trash_requested.emit(self.nodes())
 
+    def _forever(self) -> None:
+        self.forever_requested.emit(self.nodes())
+
     def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key_Delete and self.nodes():
-            self._trash()
+        wanted = actions.delete_key(event)
+        if wanted and self.nodes():
+            self._trash() if wanted == "trash" else self._forever()
         else:
             super().keyPressEvent(event)
