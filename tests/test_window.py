@@ -127,6 +127,7 @@ def press(widget, forever=False):
     if forever:
         held = Qt.ControlModifier | Qt.AltModifier if actions.IS_MAC else Qt.ShiftModifier
     QTest.keyClick(widget, key, held)
+    QTest.keyClick(widget, Qt.Key_F24)      # otherwise Qt still thinks Shift is held, also in the next test
 
 
 def test_keys_choose_bin_or_deleting(loaded, qapp, monkeypatch):
